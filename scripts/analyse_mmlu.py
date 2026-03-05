@@ -62,7 +62,13 @@ try:
 except ImportError:
     ACCELERATE_AVAILABLE = False
 
-from loki.constants import DEFAULT_IG_METHOD, DEFAULT_IG_STEPS, MMLU_ALL_SETS
+from loki.constants import (
+    ATTRIBUTION_METHODS,
+    DEFAULT_ATTRIBUTION_METHOD,
+    DEFAULT_IG_METHOD,
+    DEFAULT_IG_STEPS,
+    MMLU_ALL_SETS,
+)
 from loki.models import get_architecture_spec, get_kva_model_class
 from loki.utils.hdf5_manager import HDF5Manager
 from loki.utils.logging_config import configure_root_logger
@@ -197,10 +203,11 @@ def process_batch(
     hdf5_manager,
     ig_steps: int,
     ig_method: str,
+    attribution_method: str = "ig",
     is_model_parallel: bool = False,
 ):
     """
-    Process a batch of samples and compute integrated gradients.
+    Process a batch of samples and compute attributions.
 
     Args:
         model: KVA model
@@ -208,8 +215,9 @@ def process_batch(
         device: Device to use
         args: Command line arguments
         hdf5_manager: HDF5 manager for saving results
-        ig_steps: Number of integration steps for IG
-        ig_method: Integration method for IG
+        ig_steps: Number of integration steps (only used for 'ig' method)
+        ig_method: Integration method (only used for 'ig' method)
+        attribution_method: Attribution method — 'ig' or 'attnlrp'
         is_model_parallel: Whether using model parallelism
     """
     input_ids = batch["input_ids"]
@@ -240,14 +248,15 @@ def process_batch(
         sample_attention_mask = attention_mask[i : i + 1]
         predicted_label = int(predicted_labels[i])
 
-        # Compute integrated gradients
-        model.compute_integrated_gradients(
+        # Compute attributions using selected method
+        model.compute_attributions(
             input_ids=sample_input_ids,
             attention_mask=sample_attention_mask,
             target_token_idx=-1,
             predicted_label=predicted_label,
+            method=attribution_method,
             steps=ig_steps,
-            method=ig_method,
+            ig_method=ig_method,
         )
 
         # Save results to HDF5 (only on main process)
@@ -324,6 +333,17 @@ def parse_args() -> argparse.Namespace:
 
     # Other options
     parser.add_argument(
+        "--attribution_method",
+        type=str,
+        default=DEFAULT_ATTRIBUTION_METHOD,
+        choices=ATTRIBUTION_METHODS,
+        help=(
+            "Attribution method for KVA analysis: "
+            "'ig' (Integrated Gradients, default) or "
+            "'attnlrp' (Attention Layer-wise Relevance Propagation)."
+        ),
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=42,
@@ -389,17 +409,20 @@ def main():
     resolved_model_type = get_architecture_spec(model_identifier).model_type
     ig_steps = DEFAULT_IG_STEPS
     ig_method = DEFAULT_IG_METHOD
+    attribution_method = args.attribution_method
 
     # Print configuration (only on main process)
     if is_main_process:
         logger.info("=" * 80)
-        logger.info("MMLU Analysis with Captum Integrated Gradients")
+        logger.info("MMLU Analysis with Captum Attribution")
         logger.info("=" * 80)
         logger.info(f"Model type: {resolved_model_type} (input: {args.model_type or 'auto'})")
         logger.info(f"Model path: {args.model_path}")
         logger.info(f"Output: {os.path.join(args.output_dir, args.result_file)}")
-        logger.info(f"Integration steps: {ig_steps}")
-        logger.info(f"Integration method: {ig_method}")
+        logger.info(f"Attribution method: {attribution_method}")
+        if attribution_method == "ig":
+            logger.info(f"Integration steps: {ig_steps}")
+            logger.info(f"Integration method: {ig_method}")
         logger.info(f"Batch size: {args.batch_size}")
         logger.info(f"Parallel mode: {args.parallel_mode}")
         logger.info(f"Device: {device}")
@@ -464,6 +487,7 @@ def main():
         "hidden_size": model.config.hidden_size
         if hasattr(model, "config")
         else model.module.config.hidden_size,
+        "attribution_method": attribution_method,
         "ig_steps": ig_steps,
         "ig_method": ig_method,
         "seed": args.seed,
@@ -554,6 +578,7 @@ def main():
             hdf5_manager if is_main_process else None,
             ig_steps=ig_steps,
             ig_method=ig_method,
+            attribution_method=attribution_method,
             is_model_parallel=is_model_parallel,
         )
 
