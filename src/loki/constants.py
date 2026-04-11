@@ -78,9 +78,3 @@ DEFAULT_IG_STEPS = 7
 DEFAULT_IG_METHOD = "riemann_trapezoid"
 DEFAULT_HDF5_COMPRESSION = "gzip"
 DEFAULT_HDF5_COMPRESSION_OPTS = 4
-
-# Attribution methods for KVA analysis
-# - "ig": Captum LayerIntegratedGradients (Integrated Gradients)
-# - "attnlrp": Captum LayerLRP (Attention Layer-wise Relevance Propagation)
-ATTRIBUTION_METHODS = ["ig", "attnlrp"]
-DEFAULT_ATTRIBUTION_METHOD = "ig"
