@@ -1,28 +1,19 @@
 # LoKI: Low-damage Knowledge Implanting of Large Language Models
 
-> **Accepted as AAAI-26 Oral**
+> **Accepted as AAAI-26 Oral**  
 
 > **🌐 Project Page**: [https://nexround.github.io/LoKI-Page/](https://nexround.github.io/LoKI-Page/)
 
 ![LoKI Pipeline](assets/LoKI_pipeline.jpg)
 
-## What's New
+## Abstract
 
-### 2026-03-05 — AttnLRP Attribution Support
+Fine-tuning adapts pretrained models for specific tasks but poses the risk of catastrophic forgetting (CF), where critical knowledge from pretraining is overwritten. To address the issue of CF in a general-purpose framework, we propose **Lo**w-damage **K**nowledge **I**mplanting (**LoKI**), a parameter-efficient fine-tuning (PEFT) technique that utilizes recent mechanistic understanding of how knowledge is stored in transformer architectures.
 
-KVA analysis now supports **AttnLRP** (Attention Layer-wise Relevance Propagation).
-**Usage:**
+We compare LoKI against state-of-the-art PEFT methods in two real-world fine-tuning scenarios. The results show that LoKI demonstrates significantly better preservation of general capabilities. At the same time, its task-specific performance is comparable to or even surpasses that of full parameter fine-tuning and these PEFT methods across various model architectures.
 
-```bash
-uv run python scripts/analyse_mmlu.py \
-    --model_path meta-llama/Llama-3.1-8B-Instruct \
-    --output_dir kva_result/hdf5/Llama-3.1-8B-Instruct \
-    --result_file kva_mmlu_attnlrp.h5 \
-    --attribution_method attnlrp
+Our work bridges the mechanistic insights of LLMs' knowledge storage with practical fine-tuning objectives, enabling an effective balance between task-specific adaptation and the retention of general-purpose capabilities.
 
-```
-
----
 
 ## Usage
 
@@ -33,7 +24,6 @@ This repository provides a complete pipeline for implementing LoKI, but **does n
 LoKI replaces the standard FFN (Feed-Forward Network) down-projection layers in transformer models with a custom `LoKILinear` module. The modified model is packaged in Hugging Face's standard format, ensuring full compatibility with the Hugging Face ecosystem for both inference and training operations.
 
 The `LoKILinear` layer splits each down-projection weight matrix into two parts:
-
 - **Active weights**: Trainable parameters at selected neuron positions (determined by KVA analysis)
 - **Frozen weights**: Fixed parameters at all other positions
 
@@ -55,12 +45,12 @@ uv sync
 uv pip install llama-factory
 ```
 
+
 ### CLI
 
 After `uv sync`, the `loki` console script is available. Use `uv run loki --help` for full options.
 
 - **Generate trainable node positions from KVA output**:
-
   ```bash
   uv run loki select-nodes
     --hdf5-path kva_result/hdf5/Llama-3.1-8B-Instruct/kva_mmlu.h5
@@ -69,7 +59,6 @@ After `uv sync`, the `loki` console script is available. Use `uv run loki --help
   ```
 
 - **Create a LoKI model from pretrained weights**:
-
   ```bash
   uv run loki create-model
     --model-name meta-llama/Llama-3.1-8B-Instruct
@@ -134,12 +123,8 @@ flowchart TD
 
 ## Phase 1: KVA Analysis
 
-The current code supports two attribution methods for the KVA process, selectable via `--attribution_method`:
+The current code uses **Captum's LayerIntegratedGradients** for the KVA process and supports Qwen2.5 and Llama series models.
 
-- **`ig`** (default): Captum's `LayerIntegratedGradients` — integrates gradients along a path from a zero baseline to the actual input.
-- **`attnlrp`**: Captum's `LayerLRP` — propagates relevance scores backward using Layer-wise Relevance Propagation, a faster, baseline-free alternative.
-
-Supported model architectures: Qwen2.5 and Llama series.
 
 ### Quick Start
 
@@ -167,7 +152,6 @@ make test_analyse_llama
 ### Manual Execution
 
 **Original script** (single sample processing):
-
 ```bash
 uv run accelerate launch --mixed_precision bf16 scripts/analyse_mmlu.py
     --model_path meta-llama/Llama-3.1-8B-Instruct
@@ -178,7 +162,6 @@ uv run accelerate launch --mixed_precision bf16 scripts/analyse_mmlu.py
 ```
 
 **Parallel script** (batch + multi-GPU support):
-
 ```bash
 # Single GPU with batch processing (4x faster)
 uv run python scripts/analyse_mmlu.py
@@ -206,9 +189,10 @@ uv run python scripts/analyse_mmlu.py
     --result_file kva_mmlu_model_parallel.h5
 ```
 
-**Integration settings**: Controlled in `src/loki/constants.py` (`DEFAULT_IG_METHOD`, `DEFAULT_IG_STEPS`, `DEFAULT_ATTRIBUTION_METHOD`).
+**Integration settings**: Controlled in `src/loki/constants.py` (`DEFAULT_IG_METHOD`, `DEFAULT_IG_STEPS`).
 
 **Output**: HDF5 file containing attribution scores in `kva_result/hdf5/<model_name>/kva_mmlu.h5`
+
 
 ---
 
@@ -219,7 +203,6 @@ Use attribution scores from KVA to select trainable neurons. We provide pre-comp
 ### Selection Strategies
 
 **Layer-Balanced** (default - equal distribution across layers):
-
 ```bash
 uv run loki select-nodes
     --hdf5-path kva_result/hdf5/Llama-3.1-8B-Instruct/kva_mmlu.h5
@@ -228,7 +211,6 @@ uv run loki select-nodes
 ```
 
 **Global Lowest** (select globally lowest attribution):
-
 ```bash
 uv run loki select-nodes
     --hdf5-path kva_result/hdf5/model/kva_mmlu.h5
@@ -238,7 +220,6 @@ uv run loki select-nodes
 ```
 
 **Global Highest** (select globally highest attribution):
-
 ```bash
 uv run loki select-nodes
     --hdf5-path kva_result/hdf5/model/kva_mmlu.h5
@@ -304,7 +285,6 @@ uv run loki restore-model
 ```
 
 If using LoRA, merge adapter first:
-
 ```python
 from transformers import AutoModel
 from peft import PeftModel

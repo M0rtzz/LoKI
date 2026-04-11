@@ -1,8 +1,7 @@
 """Base class for KVA (Knowledge-Value Attribution) analysis models.
 
-Provides common functionality for computing attributions using Captum's
-LayerIntegratedGradients (IG) or LayerLRP (AttnLRP) to identify
-knowledge-bearing neurons in MLP layers.
+Provides common functionality for computing integrated gradients using Captum's
+LayerIntegratedGradients to identify knowledge-bearing neurons in MLP layers.
 """
 
 import logging
@@ -11,7 +10,7 @@ from abc import ABC, abstractmethod
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from captum.attr import LayerIntegratedGradients, LayerLRP
+from captum.attr import LayerIntegratedGradients
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +18,8 @@ logger = logging.getLogger(__name__)
 class BaseKVAModel(ABC):
     """Abstract base class for KVA analysis using Captum.
 
-    Supports two attribution methods:
-    - **IG** (``ig``): LayerIntegratedGradients — integrates gradients along a
-      path from a zero baseline to the actual input.
-    - **AttnLRP** (``attnlrp``): LayerLRP — propagates relevance scores
-      backward through each layer using Layer-wise Relevance Propagation rules,
-      which accounts for attention interactions.
+    Uses LayerIntegratedGradients to compute attributions for each down_proj layer,
+    identifying which neurons are most critical for specific knowledge domains.
 
     Attributes:
         integrated_gradients: List of attribution tensors per layer
@@ -130,120 +125,6 @@ class BaseKVAModel(ABC):
         self.integrated_gradients = [None] * self.config.num_hidden_layers  # type: ignore[attr-defined]
         if hasattr(self, "_context"):
             del self._context
-
-    def compute_attnlrp(
-        self,
-        input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
-        target_token_idx: int,
-        predicted_label: int,
-    ) -> list[torch.Tensor]:
-        """Compute AttnLRP attributions for all down_proj layers using Captum.
-
-        Uses Captum's LayerLRP (Layer-wise Relevance Propagation) with default
-        rules to propagate relevance backward through each down_proj layer.
-        Unlike IG, LRP does not require baseline interpolation, so it is
-        generally faster and requires no ``steps`` parameter.
-
-        Args:
-            input_ids: Input token IDs [batch_size, seq_len]
-            attention_mask: Attention mask [batch_size, seq_len]
-            target_token_idx: Token position to analyze (-1 for last token)
-            predicted_label: Target class for attribution
-
-        Returns:
-            List of attribution tensors, one per layer [hidden_dim]
-        """
-        logger.debug("Computing AttnLRP (LayerLRP) attributions")
-
-        self._context = {
-            "target_token_idx": target_token_idx,
-            "predicted_label": predicted_label,
-        }
-
-        for layer_idx in range(self.config.num_hidden_layers):  # type: ignore[attr-defined]
-
-            def forward_func(input_ids, attention_mask):
-                outputs = self.model(input_ids, attention_mask)  # type: ignore[attr-defined]
-                logits = self._get_lm_head_output(outputs, self._context["target_token_idx"])
-                probs = F.softmax(logits, dim=-1)
-                return probs[:, self._context["predicted_label"]]
-
-            down_proj_layer = self._get_down_proj_layer(layer_idx)
-
-            lrp = LayerLRP(
-                forward_func=forward_func,
-                layer=down_proj_layer,
-            )
-
-            attributions = lrp.attribute(
-                inputs=input_ids,
-                additional_forward_args=(attention_mask,),
-                attribute_to_layer_input=False,
-            )
-
-            # Extract attribution at target token: [batch, seq_len, hidden] -> [hidden]
-            self.integrated_gradients[layer_idx] = (
-                attributions[0, target_token_idx, :].detach().cpu()
-            )
-
-            if layer_idx % 5 == 0:
-                logger.debug(f"Completed layer {layer_idx}/{self.config.num_hidden_layers}")  # type: ignore[attr-defined]
-
-        logger.debug("AttnLRP computation complete")
-        return self.integrated_gradients  # type: ignore[return-value,no-any-return]
-
-    def compute_attributions(
-        self,
-        input_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
-        target_token_idx: int,
-        predicted_label: int,
-        method: str = "ig",
-        steps: int = 10,
-        ig_method: str = "riemann_trapezoid",
-    ) -> list[torch.Tensor]:
-        """Unified attribution dispatcher.
-
-        Selects and runs the requested attribution method.
-
-        Args:
-            input_ids: Input token IDs [batch_size, seq_len]
-            attention_mask: Attention mask [batch_size, seq_len]
-            target_token_idx: Token position to analyze (-1 for last token)
-            predicted_label: Target class for attribution
-            method: Attribution method — ``"ig"`` (Integrated Gradients) or
-                ``"attnlrp"`` (Layer-wise Relevance Propagation).
-            steps: Integration steps (only used when ``method="ig"``)
-            ig_method: Integration rule (only used when ``method="ig"``)
-
-        Returns:
-            List of attribution tensors, one per layer [hidden_dim]
-
-        Raises:
-            ValueError: If ``method`` is not ``"ig"`` or ``"attnlrp"``
-        """
-        if method == "ig":
-            return self.compute_integrated_gradients(
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                target_token_idx=target_token_idx,
-                predicted_label=predicted_label,
-                steps=steps,
-                method=ig_method,
-            )
-        elif method == "attnlrp":
-            return self.compute_attnlrp(
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                target_token_idx=target_token_idx,
-                predicted_label=predicted_label,
-            )
-        else:
-            raise ValueError(
-                f"Unknown attribution method '{method}'. "
-                "Supported methods: 'ig', 'attnlrp'."
-            )
 
     @abstractmethod
     def _get_down_proj_layer(self, layer_idx: int) -> nn.Module:
